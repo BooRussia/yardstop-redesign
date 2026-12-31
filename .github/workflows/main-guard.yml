@@ -1,0 +1,81 @@
+name: Main guard
+
+on:
+  push:
+    branches: [main, preview/yard-stop-review]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      before:
+        description: Previous main SHA (for a manual guard run)
+        required: false
+      after:
+        description: Current main SHA (for a manual guard run)
+        required: false
+
+concurrency:
+  group: main-writer
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  checks: read
+
+jobs:
+  guard-push:
+    name: guard-push
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name || 'main' }}
+          fetch-depth: 0
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Rescue and revert unauthorized main updates
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GUARD_BEFORE: ${{ github.event.before || inputs.before }}
+          GITHUB_SHA: ${{ github.event.after || inputs.after || github.sha }}
+          LANDER_BASE_BRANCH: ${{ github.ref_name || 'main' }}
+        run: node .github/lander/guard.mjs
+
+  guard-main-ci:
+    name: guard-main-ci
+    if: >
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.conclusion != 'success' &&
+      github.event.workflow_run.conclusion != 'skipped' &&
+      github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_name || 'main' }}
+          fetch-depth: 0
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Revert a landing that failed CI on main
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: node .github/lander/guard.mjs
